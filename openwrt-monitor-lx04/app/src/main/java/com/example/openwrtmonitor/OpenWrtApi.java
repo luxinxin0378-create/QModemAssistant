@@ -337,18 +337,47 @@ public class OpenWrtApi {
                 if (m.find()) found = m.group(1);
             } catch (Exception ignored) {}
         }
-        // 3) 常见名逐个验证：能返回非空 JSON 即为有效节
+        // 3) 常见名逐个验证：能返回有效（非 error）JSON 才算有效节
         if (found == null) {
             for (String guess : QMODEM_SECTION_GUESS) {
-                try {
-                    String raw = runCommand("ubus call qmodem base_info '{\"config_section\":\"" + guess + "\"}' 2>/dev/null");
-                    String json = extractJson(raw);
-                    if (json != null && json.length() > 2) { found = guess; break; }
-                } catch (Exception ignored) {}
+                String raw = probeBaseInfo(guess);
+                if (isModemData(raw)) { found = guess; break; }
             }
         }
-        cachedModemSection = found == null ? "" : found; // 空串表示探测过但无插件
+        // 最终校验：无论从哪一步得到的节名，都必须能返回真实模块数据；
+        // 只返回 error（如 "explicit valid modem section required"，即未插模块）视为无效
+        if (found != null && !isModemData(probeBaseInfo(found))) {
+            found = null;
+        }
+        cachedModemSection = found == null ? "" : found; // 空串表示探测过但无有效模块
         return found;
+    }
+
+    /** 探测某配置节的 base_info 原始输出 */
+    private String probeBaseInfo(String sec) {
+        try {
+            return runCommand("ubus call qmodem base_info '{\"config_section\":\"" + sec + "\"}' 2>/dev/null");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 判断 qmodem 返回是否为真实模块数据（排除 error 响应）。
+     * 没插模块时插件返回 {"error":"explicit valid modem section required"}，
+     * 这类响应不能当作有效节，否则界面会刷屏错误 JSON。
+     */
+    private boolean isModemData(String raw) {
+        String json = extractJson(raw);
+        if (json == null || json.length() <= 2) return false;
+        String lower = json.toLowerCase();
+        if (lower.contains("\"error\"") || lower.contains("explicit valid modem")
+                || lower.contains("not found") || lower.contains("invalid")) return false;
+        // 至少要有一个常见模块字段才算有效
+        return lower.contains("imei") || lower.contains("model") || lower.contains("manufacturer")
+                || lower.contains("vendor") || lower.contains("firmware") || lower.contains("revision")
+                || lower.contains("name") || lower.contains("csq") || lower.contains("rssi")
+                || lower.contains("band") || lower.contains("sim") || lower.contains("status");
     }
 
     /**

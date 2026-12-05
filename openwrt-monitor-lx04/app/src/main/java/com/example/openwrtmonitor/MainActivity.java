@@ -390,9 +390,12 @@ public class MainActivity extends Activity {
 
     private void doRefresh() {
         final StringBuilder status = new StringBuilder();
+        // 单个接口失败不应让整个页面崩溃：每个调用独立容错，失败时用空对象/缓存值兜底
+        JSONObject info = null, net = null, wifi = null, board = null;
         try {
             // 1) 系统信息：负载、内存、运行时间
-            JSONObject info = api.call("system", "info", null);
+            try { info = api.call("system", "info", null); }
+            catch (Exception e) { info = new JSONObject(); status.append("系统信息失败: ").append(e.getMessage()).append("\n"); }
             // load 兼容两种格式：标准浮点(0.82)，或 16.16 定点整数(53696 = 0.82*65536)
             double loadRaw = info.optJSONArray("load") != null ? info.optJSONArray("load").optDouble(0) : 0;
             double load = loadRaw > 100 ? loadRaw / 65536.0 : loadRaw;
@@ -410,7 +413,8 @@ public class MainActivity extends Activity {
             long uptime = info.optLong("uptime");
 
             // 2) 网络接口流量
-            JSONObject net = api.call("network.device", "status", null);
+            try { net = api.call("network.device", "status", null); }
+            catch (Exception e) { net = new JSONObject(); status.append("网络接口失败: ").append(e.getMessage()).append("\n"); }
             long rx = 0, tx = 0;
             if (net != null) {
                 Iterator<String> it = net.keys();
@@ -443,24 +447,25 @@ public class MainActivity extends Activity {
             // 3) 扩展信息（温度/磁盘/WAN/设备列表）：每 5 次刷新查一次，避免每秒多条SSH命令
             tick++;
             if (tick == 1 || tick % 5 == 0) {
-                int t = api.getCpuTemp();
-                cachedTemp = t < 0 ? "--" : t + "°C";
-                cachedDisk = api.getDiskUsage();
-                cachedWan = api.getWanIp();
-                cachedDevices = api.getDhcpLeases();
-                cachedModemLines = api.getModemInfoLines();
-                cachedFreq = api.getCpuFreq();
+                try { int t = api.getCpuTemp(); cachedTemp = t < 0 ? "--" : t + "°C"; } catch (Exception ignored) {}
+                try { cachedDisk = api.getDiskUsage(); } catch (Exception ignored) {}
+                try { cachedWan = api.getWanIp(); } catch (Exception ignored) {}
+                try { cachedDevices = api.getDhcpLeases(); } catch (Exception ignored) {}
+                try { cachedModemLines = api.getModemInfoLines(); } catch (Exception ignored) {}
+                try { cachedFreq = api.getCpuFreq(); } catch (Exception ignored) {}
             }
             int deviceCount = cachedDevices.length();
 
             // 3.5) 模组信号：每秒实时刷新（与上面 5 秒一次的模块信息解耦）
             api.refreshSignal();
 
-            // 4) WiFi 状态
-            JSONObject wifi = api.call("network.wireless", "status", null);
+            // 4) WiFi 状态（部分路由无无线 ubus 接口，失败则显示无 WiFi，不影响其他指标）
+            try { wifi = api.call("network.wireless", "status", null); }
+            catch (Exception e) { wifi = new JSONObject(); status.append("WiFi状态失败: ").append(e.getMessage()).append("\n"); }
 
             // 5) 系统版本
-            JSONObject board = api.call("system", "board", null);
+            try { board = api.call("system", "board", null); }
+            catch (Exception e) { board = new JSONObject(); }
             final String fw = board.optString("release", "");
             final String model = board.optString("model", "");
 
@@ -493,14 +498,18 @@ public class MainActivity extends Activity {
                 renderInterfaces(netFinal);
                 renderWifi(wifiFinal);
                 renderDevices(devicesFinal);
-                tvStatus.setText("● 实时连接 " + api.getBaseUrl());
-                tvStatus.setTextColor(Color.parseColor("#1B8A3A"));
+                // 有部分接口失败时，主状态仍显示"实时连接"（数据已正常渲染），失败项放小字提示
+                boolean partialFail = status.length() > 0;
+                tvStatus.setText(partialFail ? "● 已连接（部分项不可用）" : "● 实时连接 " + api.getBaseUrl());
+                tvStatus.setTextColor(Color.parseColor(partialFail ? "#EF6C00" : "#1B8A3A"));
+                String tail = partialFail ? "  ·  部分功能不可用【点此诊断】" : "";
                 tvUpdated.setText("实时刷新 1秒  ·  更新于 " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date())
                         + "  ·  固件 " + (fw.isEmpty() ? "OpenWrt" : fw)
-                        + (model.isEmpty() ? "" : "  ·  " + model));
-                tvUpdated.setTextColor(Color.parseColor("#5A6780"));
+                        + (model.isEmpty() ? "" : "  ·  " + model) + tail);
+                tvUpdated.setTextColor(Color.parseColor(partialFail ? "#EF6C00" : "#5A6780"));
                 tvUpdated.setTextSize(13);
-                tvUpdated.setOnClickListener(null);
+                if (partialFail) tvUpdated.setOnClickListener(v -> showDiagnosis());
+                else tvUpdated.setOnClickListener(null);
             });
             status.setLength(0);
         } catch (Exception e) {
