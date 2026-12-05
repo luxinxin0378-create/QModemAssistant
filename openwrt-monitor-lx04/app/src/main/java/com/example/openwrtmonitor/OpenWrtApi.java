@@ -38,6 +38,7 @@ public class OpenWrtApi {
     private volatile String cachedModemSection = null;   // qmodem 实际 UCI 配置节名（探测一次后缓存）
     private static final String[] QMODEM_SECTION_GUESS = {"modem1", "modem", "4_1", "1_1", "main"};
     private volatile ModemSignal lastSignal = new ModemSignal();
+    private volatile String cachedAtPort = null;         // 缓存成功的 AT 端口，保证每秒刷新只发一条 AT 命令
 
     /** 模组信号强度（供界面画直观信号条） */
     public static class ModemSignal {
@@ -50,6 +51,36 @@ public class OpenWrtApi {
 
     /** 获取最近一次刷新读到的信号强度 */
     public ModemSignal getModemSignal() { return lastSignal; }
+
+    /**
+     * 实时刷新信号强度（供主界面每秒调用）。
+     * 只读信号相关的轻量方法（cell_info/info），没有则 AT+CSQ 兜底，更新 lastSignal。
+     * 与每 5 秒一次的 getModemInfoLines() 解耦，让信号卡真正每秒变化。
+     */
+    public void refreshSignal() {
+        String sec = detectModemSection();
+        if (sec == null) return;
+        java.util.Map<String, Object> flat = new java.util.LinkedHashMap<>();
+        // 信号通常在 cell_info / info 中，只读这两个方法，减少开销
+        String[] methods = {"cell_info", "info"};
+        for (String method : methods) {
+            try {
+                String raw = runCommand("ubus call qmodem " + method
+                        + " '{\"config_section\":\"" + sec + "\"}' 2>/dev/null");
+                String json = extractJson(raw);
+                if (json != null && json.length() > 2) {
+                    flatten(new JSONObject(json), flat, "");
+                }
+            } catch (Exception ignored) {}
+        }
+        expandKeyValueArrays(flat);
+        ModemSignal sig = parseSignalFromFlat(flat);
+        if (!sig.valid()) {
+            ModemSignal atSig = readSignalViaAt(sec); // AT+CSQ 兜底
+            if (atSig != null) sig = atSig;
+        }
+        if (sig.valid()) lastSignal = sig;
+    }
 
     private static int clampPct(int v) { return Math.max(0, Math.min(100, v)); }
 
@@ -637,7 +668,14 @@ public class OpenWrtApi {
 
     /** 通过 qmodem send_at 发送 AT+CSQ 读取信号（返回结构化 ModemSignal） */
     private ModemSignal readSignalViaAt(String sec) {
-        String[] ports = {"/dev/ttyUSB2", "/dev/ttyUSB1", "/dev/ttyUSB0", "/dev/ttyACM0", "/dev/modem"};
+        // 已探测到可用端口时优先直接用它，避免每秒扫描全部端口
+        String[] ports;
+        if (cachedAtPort != null) {
+            ports = new String[]{cachedAtPort, "/dev/ttyUSB2", "/dev/ttyUSB1",
+                    "/dev/ttyUSB0", "/dev/ttyACM0", "/dev/modem"};
+        } else {
+            ports = new String[]{"/dev/ttyUSB2", "/dev/ttyUSB1", "/dev/ttyUSB0", "/dev/ttyACM0", "/dev/modem"};
+        }
         for (String port : ports) {
             try {
                 String cmd = "ubus call qmodem send_at '{\"config_section\":\"" + sec
@@ -647,6 +685,7 @@ public class OpenWrtApi {
                         .compile("\\+CSQ:\\s*(\\d{1,2})\\s*,\\s*(\\d{1,2})").matcher(raw);
                 if (m.find()) {
                     int csq = Integer.parseInt(m.group(1));
+                    cachedAtPort = port; // 记住可用端口，之后每秒直连
                     ModemSignal s = new ModemSignal();
                     s.csq = csq;
                     s.dbm = (csq >= 99) ? -113 : (-113 + csq * 2);

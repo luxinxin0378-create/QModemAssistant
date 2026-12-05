@@ -453,6 +453,9 @@ public class MainActivity extends Activity {
             }
             int deviceCount = cachedDevices.length();
 
+            // 3.5) 模组信号：每秒实时刷新（与上面 5 秒一次的模块信息解耦）
+            api.refreshSignal();
+
             // 4) WiFi 状态
             JSONObject wifi = api.call("network.wireless", "status", null);
 
