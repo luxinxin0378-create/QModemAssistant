@@ -373,8 +373,13 @@ public class MainActivity extends Activity {
     }
 
     /** 字节/秒 -> KB/s（1 KB = 1024 B） */
+    /** 字节/秒 -> 智能单位：<1024 KB/s 显示 KB/s，达到 1024 自动切换 MB/s */
     private static String fmtKBs(long bytesPerSec) {
-        return String.format("%.1f KB/s", bytesPerSec / 1024.0);
+        double kb = bytesPerSec / 1024.0;
+        if (kb < 1024) {
+            return String.format("%.1f KB/s", kb);
+        }
+        return String.format("%.2f MB/s", bytesPerSec / 1048576.0);
     }
 
     /** 字节 -> MB（1 MB = 1024*1024 B） */
