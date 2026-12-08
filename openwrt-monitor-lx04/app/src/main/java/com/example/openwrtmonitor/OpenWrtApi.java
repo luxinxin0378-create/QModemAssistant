@@ -803,6 +803,28 @@ public class OpenWrtApi {
         return "--";
     }
 
+    /** 获取指定接口的 IPv4 地址（支持设备名如 eth0/br-lan/pppoe-wan，也支持逻辑接口名如 wan/lan） */
+    public String getIfIp(String iface) {
+        if (iface == null || iface.trim().isEmpty()) return "--";
+        String name = iface.trim();
+        if ("wan".equalsIgnoreCase(name)) return getWanIp();
+        // 优先：按设备名读取（interface 列表里的 eth0 等就是设备名）
+        try {
+            String s = exec("ip -4 addr show dev " + name + " 2>/dev/null | grep -o 'inet [0-9.]*' | head -1").trim();
+            if (!s.isEmpty()) return s.replace("inet ", "");
+        } catch (Exception ignored) {}
+        // 后备：按逻辑接口名走 ubus（wan/lan/wwan 等）
+        try {
+            JSONObject o = call("network.interface." + name, "status", null);
+            JSONArray a = o.optJSONArray("ipv4-address");
+            if (a != null && a.length() > 0) {
+                String ip = a.optJSONObject(0).optString("address", "");
+                if (!ip.isEmpty()) return ip;
+            }
+        } catch (Exception ignored) {}
+        return "--";
+    }
+
     /** 获取详细 DHCP 租约列表（hostname/ip/mac） */
     public JSONArray getDhcpLeases() {
         JSONArray arr = new JSONArray();
