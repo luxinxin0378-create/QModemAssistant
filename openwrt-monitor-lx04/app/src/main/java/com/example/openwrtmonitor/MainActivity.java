@@ -40,14 +40,15 @@ public class MainActivity extends Activity {
     private volatile boolean forceRefresh = false;
 
     private TextView tvTitle, tvStatus, tvUpdated, tvSpeed, tvSysInfo;
-    private TextView tvFlowUp, tvFlowDown, tvFlowBtn, tvFlowUpSel, tvFlowDownSel;
+    private TextView tvFlowIf, tvFlowSpeedUp, tvFlowSpeedDown, tvFlowTotalUp, tvFlowTotalDown;
     private LinearLayout grid;
     private LinearLayout llIfaces, llWifi, llDevices, llModem, llSignal;
     private java.util.List<String> cachedModemLines = new java.util.ArrayList<>();
     private String cachedFreq = "--";
     // 按接口的实时速率（字节/秒）：worker 线程写、UI 线程读，用并发容器
     private final java.util.Map<String, long[]> lastIfaceSnap = new java.util.HashMap<>(); // 上一帧各接口 {rx,tx}
-    private final java.util.Map<String, long[]> ifaceSpeed = new java.util.concurrent.ConcurrentHashMap<>(); // 当前速率
+    private final java.util.Map<String, long[]> ifaceSpeed = new java.util.concurrent.ConcurrentHashMap<>(); // 当前速率 {rx,tx}
+    private final java.util.Map<String, long[]> ifaceTotal = new java.util.concurrent.ConcurrentHashMap<>(); // 累计用量 {rx,tx}
     private String selectedIface = ""; // 空字符串 = 全部接口
 
     private volatile boolean running = true;
@@ -123,60 +124,55 @@ public class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0, dp(12), 0, 0);
 
-        // 用嵌套 LinearLayout + 权重代替 GridLayout：
-        // GridLayout 在 ScrollView 里宽度常被测量成 0，导致卡片不可见（首页空白的根因）
+        // ===== 置顶：双排实时流量卡 =====
+        // 标题行=接口选择（点此切换）；上排=所选接口实时网速 KB/s（↑上传 ↓下载）；下排=该接口累计用量 MB
+        content.addView(sectionTitle("接口流量（点标题切换接口）"));
+        LinearLayout flowMain = flowCard();
+        LinearLayout.LayoutParams fmp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fmp.setMargins(dp(4), dp(2), dp(4), dp(8));
+        flowMain.setLayoutParams(fmp);
+        flowMain.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        tvFlowIf = txt("接口: 全部接口（点此选择）", 15, Color.parseColor("#1565C0"), true);
+        tvFlowIf.setGravity(Gravity.START);
+        tvFlowIf.setPadding(0, 0, 0, dp(6));
+        tvFlowIf.setOnClickListener(v -> showIfacePicker());
+        flowMain.addView(tvFlowIf);
+
+        // 上排：实时网速（单位 KB/s）
+        tvFlowSpeedUp = txt("↑ 上传   -- KB/s", 19, Color.parseColor("#8E24AA"), true);
+        tvFlowSpeedUp.setGravity(Gravity.START);
+        tvFlowSpeedUp.setPadding(0, dp(2), 0, 0);
+        tvFlowSpeedDown = txt("↓ 下载   -- KB/s", 19, Color.parseColor("#1B8A3A"), true);
+        tvFlowSpeedDown.setGravity(Gravity.START);
+        tvFlowSpeedDown.setPadding(0, dp(2), 0, dp(6));
+        flowMain.addView(tvFlowSpeedUp);
+        flowMain.addView(tvFlowSpeedDown);
+
+        // 下排：累计用量（单位 MB）
+        tvFlowTotalUp = txt("↑ 已用   -- MB", 15, Color.parseColor("#5A6780"), false);
+        tvFlowTotalUp.setGravity(Gravity.START);
+        tvFlowTotalUp.setPadding(0, dp(2), 0, 0);
+        tvFlowTotalDown = txt("↓ 已用   -- MB", 15, Color.parseColor("#5A6780"), false);
+        tvFlowTotalDown.setGravity(Gravity.START);
+        tvFlowTotalDown.setPadding(0, dp(2), 0, 0);
+        flowMain.addView(tvFlowTotalUp);
+        flowMain.addView(tvFlowTotalDown);
+        content.addView(flowMain);
+
+        // 用嵌套 LinearLayout + 权重代替 GridLayout（避免小屏宽度算成 0 导致空白）——缩小版六卡
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         content.addView(grid);
 
-        // 实时流量卡：竖排显示上传(上)/下载(下)；右侧竖行可点选具体接口查看该接口上下行 Mbps
-        content.addView(sectionTitle("实时流量 (Mbps)"));
-        LinearLayout flowRow = new LinearLayout(this);
-        flowRow.setOrientation(LinearLayout.HORIZONTAL);
-        flowRow.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // 左卡：全部接口总流量
-        LinearLayout flowTotal = flowCard();
-        TextView ftTitle = txt("总流量（全部接口）", 13, Color.parseColor("#5A6780"), false);
-        ftTitle.setGravity(Gravity.START);
-        flowTotal.addView(ftTitle);
-        tvFlowUp = txt("↑ 上传 -- Mbps", 17, Color.parseColor("#8E24AA"), true);
-        tvFlowUp.setGravity(Gravity.START);
-        tvFlowUp.setPadding(0, dp(8), 0, 0);
-        tvFlowDown = txt("↓ 下载 -- Mbps", 17, Color.parseColor("#1565C0"), true);
-        tvFlowDown.setGravity(Gravity.START);
-        tvFlowDown.setPadding(0, dp(4), 0, 0);
-        flowTotal.addView(tvFlowUp);
-        flowTotal.addView(tvFlowDown);
-
-        // 右卡：可点选接口（点标题切换）
-        LinearLayout flowSel = flowCard();
-        tvFlowBtn = txt("接口: 全部（点此选择）", 13, Color.parseColor("#1565C0"), true);
-        tvFlowBtn.setGravity(Gravity.START);
-        tvFlowBtn.setPadding(0, 0, 0, dp(4));
-        tvFlowBtn.setOnClickListener(v -> showIfacePicker());
-        tvFlowUpSel = txt("↑ 上传 -- Mbps", 17, Color.parseColor("#8E24AA"), true);
-        tvFlowUpSel.setGravity(Gravity.START);
-        tvFlowUpSel.setPadding(0, dp(8), 0, 0);
-        tvFlowDownSel = txt("↓ 下载 -- Mbps", 17, Color.parseColor("#1565C0"), true);
-        tvFlowDownSel.setGravity(Gravity.START);
-        tvFlowDownSel.setPadding(0, dp(4), 0, 0);
-        flowSel.addView(tvFlowBtn);
-        flowSel.addView(tvFlowUpSel);
-        flowSel.addView(tvFlowDownSel);
-
-        flowRow.addView(flowTotal);
-        flowRow.addView(flowSel);
-        content.addView(flowRow);
-
         // 系统信息行：WAN IP / 总流量（CPU 温度与频率已合并到顶部指标卡）
         tvSysInfo = txt("WAN --   ·   累计 ↓-- ↑--",
                 14, Color.parseColor("#44536B"), false);
         tvSysInfo.setGravity(Gravity.START);
-        tvSysInfo.setPadding(dp(16), dp(12), dp(16), dp(4));
+        tvSysInfo.setPadding(dp(16), dp(10), dp(16), dp(4));
         content.addView(tvSysInfo);
 
         content.addView(sectionTitle("蜂窝模组 (qmodem)"));
@@ -269,17 +265,17 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(glassDrawable("#FFFFFF"));
-        card.setPadding(dp(10), dp(12), dp(10), dp(12));
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
         card.setLayoutParams(p);
 
-        card.addView(txt(temp, 21, Color.parseColor("#D32F2F"), true));
-        TextView label = txt("CPU温度", 12, Color.parseColor("#5A6780"), false);
-        label.setPadding(0, dp(4), 0, 0);
+        card.addView(txt(temp, 17, Color.parseColor("#D32F2F"), true));
+        TextView label = txt("CPU温度", 11, Color.parseColor("#5A6780"), false);
+        label.setPadding(0, dp(3), 0, 0);
         card.addView(label);
-        TextView f = txt("频率 " + freq, 11, Color.parseColor("#5A6780"), false);
+        TextView f = txt("频率 " + freq, 10, Color.parseColor("#5A6780"), false);
         f.setPadding(0, dp(2), 0, 0);
         card.addView(f);
         return card;
@@ -290,17 +286,17 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(glassDrawable("#FFFFFF"));
-        card.setPadding(dp(10), dp(12), dp(10), dp(12));
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
         card.setLayoutParams(p);
 
-        card.addView(txt(pct, 21, Color.parseColor("#C77000"), true));
-        TextView label = txt("内存占用", 12, Color.parseColor("#5A6780"), false);
-        label.setPadding(0, dp(4), 0, 0);
+        card.addView(txt(pct, 17, Color.parseColor("#C77000"), true));
+        TextView label = txt("内存占用", 11, Color.parseColor("#5A6780"), false);
+        label.setPadding(0, dp(3), 0, 0);
         card.addView(label);
-        TextView detail = txt("剩 " + free + " · 可用 " + avail, 10, Color.parseColor("#5A6780"), false);
+        TextView detail = txt("剩 " + free + " · 可用 " + avail, 9, Color.parseColor("#5A6780"), false);
         detail.setPadding(0, dp(2), 0, 0);
         card.addView(detail);
         return card;
@@ -314,24 +310,20 @@ public class MainActivity extends Activity {
         return r;
     }
 
-    /** 实时流量卡容器：等权半宽卡片 */
+    /** 实时流量卡容器：毛玻璃圆角卡片 */
     private LinearLayout flowCard() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setBackground(glassDrawable("#FFFFFF"));
         c.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        p.setMargins(dp(4), dp(4), dp(4), dp(4));
-        c.setLayoutParams(p);
         return c;
     }
 
-    /** 弹出接口选择器：可选“全部接口”或任意一个具体接口，实时上下行 Mbps 随切换更新 */
+    /** 弹出接口选择器：可选“全部接口”或任意一个具体接口，网速与用量随切换更新 */
     private void showIfacePicker() {
         java.util.List<String> names = new java.util.ArrayList<>();
         names.add(""); // 空串代表全部接口
-        names.addAll(ifaceSpeed.keySet());
+        names.addAll(ifaceTotal.keySet());
         java.util.Collections.sort(names);
         final String[] arr = names.toArray(new String[0]);
         String[] labels = new String[arr.length];
@@ -339,7 +331,7 @@ public class MainActivity extends Activity {
         int checked = 0;
         for (int i = 0; i < arr.length; i++) if (arr[i].equals(selectedIface)) { checked = i; break; }
         new AlertDialog.Builder(this)
-                .setTitle("选择要监控的接口（实时上下行 Mbps）")
+                .setTitle("选择接口（实时网速 KB/s + 累计用量 MB）")
                 .setSingleChoiceItems(labels, checked, (d, w) -> {
                     selectedIface = arr[w];
                     prefs.edit().putString("sel_iface", selectedIface).apply();
@@ -350,45 +342,52 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 根据按接口速率刷新两张流量卡。ifaceSpeed 值为 {rxSpeed(下载), txSpeed(上传)} 字节/秒 */
+    /** 刷新置顶双排流量卡。上排：所选接口实时网速 KB/s；下排：该接口累计用量 MB
+     *  ifaceSpeed / ifaceTotal 值均为 {rx(下载), tx(上传)} */
     private void renderFlow() {
-        long totalDown = 0, totalUp = 0;
-        for (long[] v : ifaceSpeed.values()) { totalDown += v[0]; totalUp += v[1]; }
-        tvFlowUp.setText("↑ 上传 " + fmtMbps(totalUp));
-        tvFlowDown.setText("↓ 下载 " + fmtMbps(totalDown));
-
-        long up, down;
+        long downSpeed = 0, upSpeed = 0, downTotal = 0, upTotal = 0;
         if (selectedIface.isEmpty()) {
-            up = totalUp; down = totalDown;
-            tvFlowBtn.setText("接口: 全部（点此选择）");
+            for (long[] v : ifaceSpeed.values()) { downSpeed += v[0]; upSpeed += v[1]; }
+            for (long[] v : ifaceTotal.values()) { downTotal += v[0]; upTotal += v[1]; }
+            tvFlowIf.setText("接口: 全部接口（点此选择）");
         } else {
-            long[] v = ifaceSpeed.get(selectedIface);
-            up = v == null ? 0 : v[1];
-            down = v == null ? 0 : v[0];
-            tvFlowBtn.setText("接口: " + selectedIface + "（点此选择）");
+            long[] sp = ifaceSpeed.get(selectedIface);
+            long[] tt = ifaceTotal.get(selectedIface);
+            downSpeed = sp == null ? 0 : sp[0];
+            upSpeed = sp == null ? 0 : sp[1];
+            downTotal = tt == null ? 0 : tt[0];
+            upTotal = tt == null ? 0 : tt[1];
+            tvFlowIf.setText("接口: " + selectedIface + "（点此选择）");
         }
-        tvFlowUpSel.setText("↑ 上传 " + fmtMbps(up));
-        tvFlowDownSel.setText("↓ 下载 " + fmtMbps(down));
+        tvFlowSpeedUp.setText("↑ 上传   " + fmtKBs(upSpeed));
+        tvFlowSpeedDown.setText("↓ 下载   " + fmtKBs(downSpeed));
+        tvFlowTotalUp.setText("↑ 已用   " + fmtMB(upTotal));
+        tvFlowTotalDown.setText("↓ 已用   " + fmtMB(downTotal));
     }
 
-    /** 字节/秒 -> Mbps（1 Mbps = 1,000,000 bit/s = 125,000 B/s） */
-    private static String fmtMbps(long bytesPerSec) {
-        return String.format("%.2f Mbps", bytesPerSec * 8.0 / 1000000.0);
+    /** 字节/秒 -> KB/s（1 KB = 1024 B） */
+    private static String fmtKBs(long bytesPerSec) {
+        return String.format("%.1f KB/s", bytesPerSec / 1024.0);
+    }
+
+    /** 字节 -> MB（1 MB = 1024*1024 B） */
+    private static String fmtMB(long bytes) {
+        return String.format("%.1f MB", bytes / 1048576.0);
     }
 
     private LinearLayout makeCard(String label, String value, String accent) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(glassDrawable("#FFFFFF")); // 浅色毛玻璃卡片
-        card.setPadding(dp(10), dp(12), dp(10), dp(12));
+        card.setPadding(dp(8), dp(10), dp(8), dp(10));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
         card.setLayoutParams(p);
 
-        TextView v = txt(value, 21, Color.parseColor(accent), true);
-        TextView l = txt(label, 12, Color.parseColor("#5A6780"), false);
-        l.setPadding(0, dp(4), 0, 0);
+        TextView v = txt(value, 18, Color.parseColor(accent), true);
+        TextView l = txt(label, 11, Color.parseColor("#5A6780"), false);
+        l.setPadding(0, dp(3), 0, 0);
         card.addView(v);
         card.addView(l);
         return card;
@@ -543,8 +542,12 @@ public class MainActivity extends Activity {
                     rx += irx;
                     tx += itx;
                     curSnap.put(ifaceName, new long[]{irx, itx});
+                    // 累计用量（供置顶双排卡下排显示，单位 MB）
+                    ifaceTotal.put(ifaceName, new long[]{irx, itx});
                 }
             }
+            // 清理已消失接口的累计用量
+            ifaceTotal.keySet().retainAll(curSnap.keySet());
             long now = System.currentTimeMillis();
             long rxSpeed = 0, txSpeed = 0;
             if (lastSnapMs > 0) {
