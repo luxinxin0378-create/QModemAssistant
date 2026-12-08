@@ -47,13 +47,21 @@ public class MainActivity extends Activity {
     private String cachedFreq = "--";
     // 按接口的实时速率（字节/秒）：worker 线程写、UI 线程读，用并发容器
     private final java.util.Map<String, long[]> lastIfaceSnap = new java.util.HashMap<>(); // 上一帧各接口 {rx,tx}
-    private final java.util.Map<String, long[]> ifaceSpeed = new java.util.concurrent.ConcurrentHashMap<>(); // 当前速率 {rx,tx}
+    private final java.util.Map<String, long[]> ifaceSpeed = new java.util.concurrent.ConcurrentHashMap<>(); // 平滑后的速率 {rx,tx}
     private final java.util.Map<String, long[]> ifaceTotal = new java.util.concurrent.ConcurrentHashMap<>(); // 累计用量 {rx,tx}
     private String selectedIface = ""; // 空字符串 = 全部接口
+
+    // 速率平滑：多次采样滑动平均，避免 1 秒瞬时值跳动导致显示不准
+    private static final int SPEED_WINDOW = 5;              // 用最近 5 次采样的平均，接近测速软件的稳定值
+    private final java.util.Map<String, long[][]> ifaceHistory = new java.util.HashMap<>(); // 接口 -> 环形样本[索引]{rx,tx}
+    private final java.util.Map<String, Integer> ifaceHistIdx = new java.util.HashMap<>();
+    private final java.util.Map<String, Integer> ifaceHistCnt = new java.util.HashMap<>();
 
     private volatile boolean running = true;
     private long lastSnapMs = 0;
     private long lastRx = 0, lastTx = 0;
+    private long[][] totalHistory = new long[SPEED_WINDOW][2]; // 总速滑动窗口 {rx,tx}
+    private int totalHistIdx = 0, totalHistCnt = 0;
     private int tick = 0;                 // 刷新计数，用于降频查询扩展信息
     private String cachedTemp = "--", cachedDisk = "--", cachedWan = "--";
     private JSONArray cachedDevices = new JSONArray();
@@ -392,6 +400,37 @@ public class MainActivity extends Activity {
     }
 
     /** 字节/秒 -> KB/s（1 KB = 1024 B） */
+    /** 单接口速率滑动平均：写入一个样本并返回平均后的 {rx,tx}（打包为 high=rx, low=tx） */
+    private long smoothSample(String name, long rs, long ts) {
+        long[][] hist = ifaceHistory.get(name);
+        if (hist == null) {
+            hist = new long[SPEED_WINDOW][2];
+            ifaceHistory.put(name, hist);
+            ifaceHistIdx.put(name, 0);
+            ifaceHistCnt.put(name, 0);
+        }
+        int idx = ifaceHistIdx.get(name);
+        hist[idx][0] = rs;
+        hist[idx][1] = ts;
+        idx = (idx + 1) % SPEED_WINDOW;
+        ifaceHistIdx.put(name, idx);
+        int cnt = ifaceHistCnt.get(name);
+        if (cnt < SPEED_WINDOW) { cnt++; ifaceHistCnt.put(name, cnt); }
+        long r = 0, t = 0;
+        for (int i = 0; i < cnt; i++) { r += hist[i][0]; t += hist[i][1]; }
+        r /= cnt; t /= cnt;
+        // 速率不会超过 int 范围（GB/s 级足够），打包进一个 long 传递
+        return ((r & 0xFFFFFFFFL) << 32) | (t & 0xFFFFFFFFL);
+    }
+
+    /** 总量滑动窗口的平均值（idx=0 取下载 rx，idx=1 取上传 tx） */
+    private long avgTotal(int idx) {
+        if (totalHistCnt == 0) return 0;
+        long s = 0;
+        for (int i = 0; i < totalHistCnt; i++) s += totalHistory[i][idx];
+        return s / totalHistCnt;
+    }
+
     /** 字节/秒 -> 智能单位：<1024 KB/s 显示 KB/s，达到 1024 自动切换 MB/s */
     private static String fmtKBs(long bytesPerSec) {
         double kb = bytesPerSec / 1024.0;
@@ -580,32 +619,50 @@ public class MainActivity extends Activity {
             }
             // 清理已消失接口的累计用量
             ifaceTotal.keySet().retainAll(curSnap.keySet());
-            long now = System.currentTimeMillis();
+            // 用单调时钟计时（系统时间被 NTP/手动调整时不会干扰速率计算）
+            long now = android.os.SystemClock.elapsedRealtime();
             long rxSpeed = 0, txSpeed = 0;
             if (lastSnapMs > 0) {
                 long dtMs = now - lastSnapMs;
-                if (dtMs > 0) {
-                    // 每个接口速率 = (本帧 - 上帧) / 时间差，单位字节/秒
+                // 采样间隔过小（如手动点刷新、SSH 耗时波动）会放大瞬时值造成尖峰，跳过这次计算
+                if (dtMs >= 700) {
+                    // 每个接口瞬时速率 = (本帧 - 上帧) / 时间差，再做滑动窗口平均
                     for (java.util.Map.Entry<String, long[]> e : curSnap.entrySet()) {
-                        long[] prev = lastIfaceSnap.get(e.getKey());
+                        String name = e.getKey();
+                        long[] prev = lastIfaceSnap.get(name);
                         if (prev == null) continue;
                         long rs = Math.max(0, (e.getValue()[0] - prev[0]) * 1000 / dtMs);
                         long ts = Math.max(0, (e.getValue()[1] - prev[1]) * 1000 / dtMs);
-                        ifaceSpeed.put(e.getKey(), new long[]{rs, ts});
+                        long avg = smoothSample(name, rs, ts);
+                        ifaceSpeed.put(name, new long[]{avg >> 32, avg & 0xFFFFFFFFL});
                     }
                     // 清理已消失接口
                     ifaceSpeed.keySet().retainAll(curSnap.keySet());
-                    // 总量速率
-                    rxSpeed = Math.max(0, (rx - lastRx) * 1000 / dtMs);
-                    txSpeed = Math.max(0, (tx - lastTx) * 1000 / dtMs);
+                    // 总量速率同样做滑动平均
+                    long irs = Math.max(0, (rx - lastRx) * 1000 / dtMs);
+                    long its = Math.max(0, (tx - lastTx) * 1000 / dtMs);
+                    totalHistory[totalHistIdx][0] = irs;
+                    totalHistory[totalHistIdx][1] = its;
+                    totalHistIdx = (totalHistIdx + 1) % SPEED_WINDOW;
+                    if (totalHistCnt < SPEED_WINDOW) totalHistCnt++;
+                    long tr = 0, tt = 0;
+                    for (int i = 0; i < totalHistCnt; i++) { tr += totalHistory[i][0]; tt += totalHistory[i][1]; }
+                    rxSpeed = tr / totalHistCnt;
+                    txSpeed = tt / totalHistCnt;
+                } else {
+                    // 间隔太短：沿用上一帧已平滑的速率，避免尖峰
+                    rxSpeed = avgTotal(0);
+                    txSpeed = avgTotal(1);
                 }
             }
-            lastSnapMs = now;
-            lastRx = rx;
-            lastTx = tx;
-            // 本帧快照留作下一帧计算
-            lastIfaceSnap.clear();
-            lastIfaceSnap.putAll(curSnap);
+            // 只有间隔足够才更新基准，避免短间隔污染下一次计算
+            if (now - lastSnapMs >= 700) {
+                lastSnapMs = now;
+                lastRx = rx;
+                lastTx = tx;
+                lastIfaceSnap.clear();
+                lastIfaceSnap.putAll(curSnap);
+            }
 
             // 3) 扩展信息（温度/磁盘/WAN/设备列表）：每 5 次刷新查一次，避免每秒多条SSH命令
             tick++;
