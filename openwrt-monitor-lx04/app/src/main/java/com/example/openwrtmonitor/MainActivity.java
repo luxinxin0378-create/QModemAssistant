@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private final java.util.Map<String, long[]> ifaceSpeed = new java.util.concurrent.ConcurrentHashMap<>(); // 平滑后的速率 {rx,tx}
     private final java.util.Map<String, long[]> ifaceTotal = new java.util.concurrent.ConcurrentHashMap<>(); // 累计用量 {rx,tx}
     private String selectedIface = ""; // 空字符串 = 全部接口
+    private String wanIface = "wan";   // WAN IP 显示哪个接口（可点选，默认 wan）
     private float speedFactor = 1.0f;  // 网速校准倍数（USB 蜂窝网卡统计口径可能与测速差一倍）
 
     // 速率平滑：多次采样滑动平均，避免 1 秒瞬时值跳动导致显示不准
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREF, Context.MODE_PRIVATE);
         selectedIface = prefs.getString("sel_iface", "");
+        wanIface = prefs.getString("wan_iface", "wan");
         speedFactor = readFactor(prefs.getString("speed_factor", "1.0"));
         buildUi();
         if (!hasConfig()) {
@@ -353,6 +355,55 @@ public class MainActivity extends Activity {
         c.setBackground(glassDrawable("#FFFFFF"));
         c.setPadding(dp(14), dp(12), dp(14), dp(12));
         return c;
+    }
+
+    /** 渲染系统信息行：WAN<接口> IP 部分做成可点击，点它切换要显示哪个接口的 IP */
+    private void renderSysInfo(String ip, final long rxTotal, final long txTotal) {
+        String prefix = "路由 " + api.getBaseUrl() + "   ·   ";
+        String wanPart = "WAN(" + wanIface + ") " + ip;
+        String suffix = "   ·   累计 ↓" + OpenWrtApi.fmtBytes(rxTotal) + " ↑" + OpenWrtApi.fmtBytes(txTotal);
+        String full = prefix + wanPart + suffix;
+        android.text.SpannableString sp = new android.text.SpannableString(full);
+        final int a = prefix.length();
+        final int b = a + wanPart.length();
+        // WAN(eth0) 1.2.3.4 整体可点击，蓝色下划线提示可选
+        sp.setSpan(new android.text.style.ClickableSpan() {
+            @Override
+            public void onClick(View widget) {
+                showWanIfacePicker();
+            }
+
+            @Override
+            public void updateDrawState(android.text.TextPaint ds) {
+                super.updateDrawState(ds);
+                ds.setColor(Color.parseColor("#1E6FD0"));
+                ds.setUnderlineText(true);
+            }
+        }, a, b, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        tvSysInfo.setText(sp);
+        tvSysInfo.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        tvSysInfo.setHighlightColor(Color.TRANSPARENT);
+    }
+
+    /** 弹出 WAN IP 接口选择器：选择后系统信息行显示该接口的 IPv4 */
+    private void showWanIfacePicker() {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        names.add("wan"); // 默认 WAN 逻辑接口
+        for (String n : ifaceTotal.keySet()) if (!"wan".equals(n)) names.add(n);
+        java.util.Collections.sort(names);
+        final String[] arr = names.toArray(new String[0]);
+        int checked = 0;
+        for (int i = 0; i < arr.length; i++) if (arr[i].equals(wanIface)) { checked = i; break; }
+        new AlertDialog.Builder(this)
+                .setTitle("选择 WAN IP 显示的接口")
+                .setSingleChoiceItems(arr, checked, (d, w) -> {
+                    wanIface = arr[w];
+                    prefs.edit().putString("wan_iface", wanIface).apply();
+                    refreshNow(); // 立即重读所选接口 IP
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 弹出接口选择器：可选“全部接口”或任意一个具体接口，网速与用量随切换更新 */
@@ -712,11 +763,12 @@ public class MainActivity extends Activity {
             if (tick == 1 || tick % 5 == 0) {
                 try { int t = api.getCpuTemp(); cachedTemp = t < 0 ? "--" : t + "°C"; } catch (Exception ignored) {}
                 try { cachedDisk = api.getDiskUsage(); } catch (Exception ignored) {}
-                try { cachedWan = api.getWanIp(); } catch (Exception ignored) {}
                 try { cachedDevices = api.getDhcpLeases(); } catch (Exception ignored) {}
                 try { cachedModemLines = api.getModemInfoLines(); } catch (Exception ignored) {}
                 try { cachedFreq = api.getCpuFreq(); } catch (Exception ignored) {}
             }
+            // WAN IP 每秒读所选接口，保证点选切换后立即生效
+            try { cachedWan = api.getIfIp(wanIface); } catch (Exception ignored) {}
             int deviceCount = cachedDevices.length();
 
             // 3.5) 模组信号：每秒实时刷新（与上面 5 秒一次的模块信息解耦）
@@ -755,8 +807,7 @@ public class MainActivity extends Activity {
                 setCards(fLoad, fMemPct, fMemFree, fMemAvail, fUp, fDev, fTemp, fFreq, fDisk);
                 renderFlow();
                 tvSpeed.setText("全部接口实时  ↓ " + fRx + "    ↑ " + fTx);
-                tvSysInfo.setText("路由 " + api.getBaseUrl() + "   ·   WAN " + fWan
-                        + "   ·   累计 ↓" + OpenWrtApi.fmtBytes(fRxTotal) + " ↑" + OpenWrtApi.fmtBytes(fTxTotal));
+                renderSysInfo(fWan, fRxTotal, fTxTotal);
                 renderSignal(signalFinal);
                 renderModem(modemFinal);
                 renderInterfaces(netFinal);
