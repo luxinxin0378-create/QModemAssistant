@@ -40,10 +40,15 @@ public class MainActivity extends Activity {
     private volatile boolean forceRefresh = false;
 
     private TextView tvTitle, tvStatus, tvUpdated, tvSpeed, tvSysInfo;
+    private TextView tvFlowUp, tvFlowDown, tvFlowBtn, tvFlowUpSel, tvFlowDownSel;
     private LinearLayout grid;
     private LinearLayout llIfaces, llWifi, llDevices, llModem, llSignal;
     private java.util.List<String> cachedModemLines = new java.util.ArrayList<>();
     private String cachedFreq = "--";
+    // 按接口的实时速率（字节/秒）：worker 线程写、UI 线程读，用并发容器
+    private final java.util.Map<String, long[]> lastIfaceSnap = new java.util.HashMap<>(); // 上一帧各接口 {rx,tx}
+    private final java.util.Map<String, long[]> ifaceSpeed = new java.util.concurrent.ConcurrentHashMap<>(); // 当前速率
+    private String selectedIface = ""; // 空字符串 = 全部接口
 
     private volatile boolean running = true;
     private long lastSnapMs = 0;
@@ -56,6 +61,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        selectedIface = prefs.getString("sel_iface", "");
         buildUi();
         if (!hasConfig()) {
             showConfigDialog(true);
@@ -124,6 +130,47 @@ public class MainActivity extends Activity {
         grid.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         content.addView(grid);
+
+        // 实时流量卡：竖排显示上传(上)/下载(下)；右侧竖行可点选具体接口查看该接口上下行 Mbps
+        content.addView(sectionTitle("实时流量 (Mbps)"));
+        LinearLayout flowRow = new LinearLayout(this);
+        flowRow.setOrientation(LinearLayout.HORIZONTAL);
+        flowRow.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 左卡：全部接口总流量
+        LinearLayout flowTotal = flowCard();
+        TextView ftTitle = txt("总流量（全部接口）", 13, Color.parseColor("#5A6780"), false);
+        ftTitle.setGravity(Gravity.START);
+        flowTotal.addView(ftTitle);
+        tvFlowUp = txt("↑ 上传 -- Mbps", 17, Color.parseColor("#8E24AA"), true);
+        tvFlowUp.setGravity(Gravity.START);
+        tvFlowUp.setPadding(0, dp(8), 0, 0);
+        tvFlowDown = txt("↓ 下载 -- Mbps", 17, Color.parseColor("#1565C0"), true);
+        tvFlowDown.setGravity(Gravity.START);
+        tvFlowDown.setPadding(0, dp(4), 0, 0);
+        flowTotal.addView(tvFlowUp);
+        flowTotal.addView(tvFlowDown);
+
+        // 右卡：可点选接口（点标题切换）
+        LinearLayout flowSel = flowCard();
+        tvFlowBtn = txt("接口: 全部（点此选择）", 13, Color.parseColor("#1565C0"), true);
+        tvFlowBtn.setGravity(Gravity.START);
+        tvFlowBtn.setPadding(0, 0, 0, dp(4));
+        tvFlowBtn.setOnClickListener(v -> showIfacePicker());
+        tvFlowUpSel = txt("↑ 上传 -- Mbps", 17, Color.parseColor("#8E24AA"), true);
+        tvFlowUpSel.setGravity(Gravity.START);
+        tvFlowUpSel.setPadding(0, dp(8), 0, 0);
+        tvFlowDownSel = txt("↓ 下载 -- Mbps", 17, Color.parseColor("#1565C0"), true);
+        tvFlowDownSel.setGravity(Gravity.START);
+        tvFlowDownSel.setPadding(0, dp(4), 0, 0);
+        flowSel.addView(tvFlowBtn);
+        flowSel.addView(tvFlowUpSel);
+        flowSel.addView(tvFlowDownSel);
+
+        flowRow.addView(flowTotal);
+        flowRow.addView(flowSel);
+        content.addView(flowRow);
 
         // 系统信息行：WAN IP / 总流量（CPU 温度与频率已合并到顶部指标卡）
         tvSysInfo = txt("WAN --   ·   累计 ↓-- ↑--",
@@ -265,6 +312,68 @@ public class MainActivity extends Activity {
         r.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return r;
+    }
+
+    /** 实时流量卡容器：等权半宽卡片 */
+    private LinearLayout flowCard() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(glassDrawable("#FFFFFF"));
+        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        c.setLayoutParams(p);
+        return c;
+    }
+
+    /** 弹出接口选择器：可选“全部接口”或任意一个具体接口，实时上下行 Mbps 随切换更新 */
+    private void showIfacePicker() {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        names.add(""); // 空串代表全部接口
+        names.addAll(ifaceSpeed.keySet());
+        java.util.Collections.sort(names);
+        final String[] arr = names.toArray(new String[0]);
+        String[] labels = new String[arr.length];
+        for (int i = 0; i < arr.length; i++) labels[i] = arr[i].isEmpty() ? "全部接口" : arr[i];
+        int checked = 0;
+        for (int i = 0; i < arr.length; i++) if (arr[i].equals(selectedIface)) { checked = i; break; }
+        new AlertDialog.Builder(this)
+                .setTitle("选择要监控的接口（实时上下行 Mbps）")
+                .setSingleChoiceItems(labels, checked, (d, w) -> {
+                    selectedIface = arr[w];
+                    prefs.edit().putString("sel_iface", selectedIface).apply();
+                    renderFlow();
+                    d.dismiss();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 根据按接口速率刷新两张流量卡。ifaceSpeed 值为 {rxSpeed(下载), txSpeed(上传)} 字节/秒 */
+    private void renderFlow() {
+        long totalDown = 0, totalUp = 0;
+        for (long[] v : ifaceSpeed.values()) { totalDown += v[0]; totalUp += v[1]; }
+        tvFlowUp.setText("↑ 上传 " + fmtMbps(totalUp));
+        tvFlowDown.setText("↓ 下载 " + fmtMbps(totalDown));
+
+        long up, down;
+        if (selectedIface.isEmpty()) {
+            up = totalUp; down = totalDown;
+            tvFlowBtn.setText("接口: 全部（点此选择）");
+        } else {
+            long[] v = ifaceSpeed.get(selectedIface);
+            up = v == null ? 0 : v[1];
+            down = v == null ? 0 : v[0];
+            tvFlowBtn.setText("接口: " + selectedIface + "（点此选择）");
+        }
+        tvFlowUpSel.setText("↑ 上传 " + fmtMbps(up));
+        tvFlowDownSel.setText("↓ 下载 " + fmtMbps(down));
+    }
+
+    /** 字节/秒 -> Mbps（1 Mbps = 1,000,000 bit/s = 125,000 B/s） */
+    private static String fmtMbps(long bytesPerSec) {
+        return String.format("%.2f Mbps", bytesPerSec * 8.0 / 1000000.0);
     }
 
     private LinearLayout makeCard(String label, String value, String accent) {
@@ -416,18 +525,24 @@ public class MainActivity extends Activity {
             try { net = api.call("network.device", "status", null); }
             catch (Exception e) { net = new JSONObject(); status.append("网络接口失败: ").append(e.getMessage()).append("\n"); }
             long rx = 0, tx = 0;
+            java.util.Map<String, long[]> curSnap = new java.util.HashMap<>();
             if (net != null) {
                 Iterator<String> it = net.keys();
                 while (it.hasNext()) {
-                    JSONObject dev = net.optJSONObject(it.next());
+                    String ifaceName = it.next();
+                    JSONObject dev = net.optJSONObject(ifaceName);
                     if (dev == null) continue;
                     JSONObject st = dev.optJSONObject("statistics");
+                    long irx = 0, itx = 0;
                     if (st != null) {
                         String rn = pickKey(st, "rx_bytes", "rx_bytes");
                         String tn = pickKey(st, "tx_bytes", "tx_bytes");
-                        rx += st.optLong(rn);
-                        tx += st.optLong(tn);
+                        irx = st.optLong(rn);
+                        itx = st.optLong(tn);
                     }
+                    rx += irx;
+                    tx += itx;
+                    curSnap.put(ifaceName, new long[]{irx, itx});
                 }
             }
             long now = System.currentTimeMillis();
@@ -435,7 +550,17 @@ public class MainActivity extends Activity {
             if (lastSnapMs > 0) {
                 long dtMs = now - lastSnapMs;
                 if (dtMs > 0) {
-                    // 换算成每秒字节数，避免 1 秒刷新时整除为 0
+                    // 每个接口速率 = (本帧 - 上帧) / 时间差，单位字节/秒
+                    for (java.util.Map.Entry<String, long[]> e : curSnap.entrySet()) {
+                        long[] prev = lastIfaceSnap.get(e.getKey());
+                        if (prev == null) continue;
+                        long rs = Math.max(0, (e.getValue()[0] - prev[0]) * 1000 / dtMs);
+                        long ts = Math.max(0, (e.getValue()[1] - prev[1]) * 1000 / dtMs);
+                        ifaceSpeed.put(e.getKey(), new long[]{rs, ts});
+                    }
+                    // 清理已消失接口
+                    ifaceSpeed.keySet().retainAll(curSnap.keySet());
+                    // 总量速率
                     rxSpeed = Math.max(0, (rx - lastRx) * 1000 / dtMs);
                     txSpeed = Math.max(0, (tx - lastTx) * 1000 / dtMs);
                 }
@@ -443,6 +568,9 @@ public class MainActivity extends Activity {
             lastSnapMs = now;
             lastRx = rx;
             lastTx = tx;
+            // 本帧快照留作下一帧计算
+            lastIfaceSnap.clear();
+            lastIfaceSnap.putAll(curSnap);
 
             // 3) 扩展信息（温度/磁盘/WAN/设备列表）：每 5 次刷新查一次，避免每秒多条SSH命令
             tick++;
@@ -490,7 +618,8 @@ public class MainActivity extends Activity {
 
             ui.post(() -> {
                 setCards(fLoad, fMemPct, fMemFree, fMemAvail, fUp, fDev, fTemp, fFreq, fDisk);
-                tvSpeed.setText("↓ " + fRx + "    ↑ " + fTx);
+                renderFlow();
+                tvSpeed.setText("全部接口实时  ↓ " + fRx + "    ↑ " + fTx);
                 tvSysInfo.setText("WAN " + fWan + "   ·   累计 ↓"
                         + OpenWrtApi.fmtBytes(fRxTotal) + " ↑" + OpenWrtApi.fmtBytes(fTxTotal));
                 renderSignal(signalFinal);
