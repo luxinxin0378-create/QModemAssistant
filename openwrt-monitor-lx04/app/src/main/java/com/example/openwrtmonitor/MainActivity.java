@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
     private final Object lock = new Object();
     private volatile boolean forceRefresh = false;
 
-    private TextView tvTitle, tvStatus, tvUpdated, tvSpeed, tvSysInfo;
+    private TextView tvTitle, tvRouteIp, tvStatus, tvUpdated, tvSpeed, tvSysInfo;
     private TextView tvFlowIf, tvFlowSpeedUp, tvFlowSpeedDown, tvFlowTotalUp, tvFlowTotalDown;
     private LinearLayout grid;
     private LinearLayout llIfaces, llWifi, llDevices, llModem, llSignal;
@@ -110,11 +110,20 @@ public class MainActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        // 左侧标题区：上行「OpenWrt 监控」，下行小字显示路由 IP（把路由 IP 从底部信息行移到这里）
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setGravity(Gravity.START);
         tvTitle = txt("OpenWrt 监控", 17, Color.parseColor("#1A2540"), true);
         tvTitle.setGravity(Gravity.START);
         tvTitle.setSingleLine(true);
-        // 标题按内容宽度显示，不再被状态文字挤压导致掉字
-        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
+        tvRouteIp = txt("路由 --", 12, Color.parseColor("#5A6780"), false);
+        tvRouteIp.setGravity(Gravity.START);
+        tvRouteIp.setSingleLine(true);
+        tvRouteIp.setPadding(dp(1), dp(1), 0, 0);
+        titleBox.addView(tvTitle);
+        titleBox.addView(tvRouteIp);
+        titleBox.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         tvStatus = txt("● 未连接", 12, Color.parseColor("#5A6780"), false);
         tvStatus.setSingleLine(true);
@@ -129,7 +138,7 @@ public class MainActivity extends Activity {
         btnRefresh.setOnClickListener(v -> refreshNow());
         Button btnSet = btn("设置");
         btnSet.setOnClickListener(v -> showConfigDialog(false));
-        top.addView(tvTitle);
+        top.addView(titleBox);
         top.addView(tvStatus);
         top.addView(btnCtrl);
         top.addView(btnRefresh);
@@ -206,6 +215,7 @@ public class MainActivity extends Activity {
         // 系统信息行：WAN IP / 总流量（CPU 温度与频率已合并到顶部指标卡）
         tvSysInfo = txt("WAN --   ·   累计 ↓-- ↑--",
                 14, Color.parseColor("#44536B"), false);
+        tvSysInfo.setSingleLine(true);
         tvSysInfo.setGravity(Gravity.START);
         tvSysInfo.setPadding(dp(16), dp(10), dp(16), dp(4));
         content.addView(tvSysInfo);
@@ -357,9 +367,9 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    /** 渲染系统信息行：WAN<接口> IP 部分做成可点击，点它切换要显示哪个接口的 IP */
+    /** 渲染系统信息行：WAN<接口> IP 部分做成可点击，点它切换要显示哪个接口的 IP（路由 IP 已移到标题下方） */
     private void renderSysInfo(String ip, final long rxTotal, final long txTotal) {
-        String prefix = "路由 " + api.getBaseUrl() + "   ·   ";
+        String prefix = "";
         String wanPart = "WAN(" + wanIface + ") " + ip;
         String suffix = "   ·   累计 ↓" + OpenWrtApi.fmtBytes(rxTotal) + " ↑" + OpenWrtApi.fmtBytes(txTotal);
         String full = prefix + wanPart + suffix;
@@ -807,6 +817,7 @@ public class MainActivity extends Activity {
                 setCards(fLoad, fMemPct, fMemFree, fMemAvail, fUp, fDev, fTemp, fFreq, fDisk);
                 renderFlow();
                 tvSpeed.setText("全部接口实时  ↓ " + fRx + "    ↑ " + fTx);
+                tvRouteIp.setText("路由 " + api.getBaseUrl());
                 renderSysInfo(fWan, fRxTotal, fTxTotal);
                 renderSignal(signalFinal);
                 renderModem(modemFinal);
