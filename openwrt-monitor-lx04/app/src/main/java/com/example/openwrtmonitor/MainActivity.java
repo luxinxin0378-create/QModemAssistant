@@ -98,13 +98,19 @@ public class MainActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        tvTitle = txt("OpenWrt 监控", 19, Color.parseColor("#1A2540"), true);
+        tvTitle = txt("OpenWrt 监控", 17, Color.parseColor("#1A2540"), true);
         tvTitle.setGravity(Gravity.START);
         tvTitle.setSingleLine(true);
-        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        // 标题按内容宽度显示，不再被状态文字挤压导致掉字
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         tvStatus = txt("● 未连接", 12, Color.parseColor("#5A6780"), false);
         tvStatus.setSingleLine(true);
-        tvStatus.setPadding(dp(8), 0, dp(8), 0);
+        tvStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tvStatus.setPadding(dp(6), 0, dp(6), 0);
+        // 状态占中间剩余空间，宽度不足时自动省略，保证标题和按钮完整
+        tvStatus.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         Button btnCtrl = btn("控制");
         btnCtrl.setOnClickListener(v -> startActivity(new Intent(this, ControlActivity.class)));
         Button btnRefresh = btn("刷新");
@@ -128,49 +134,59 @@ public class MainActivity extends Activity {
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.TOP);
+        // 固定高度，让左侧流量卡与右侧六卡区上下边缘完全对齐
         topRow.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(176)));
 
         // 左：双排流量卡（点标题切换接口；上排实时网速 KB/s；下排累计用量 MB）
         LinearLayout flowMain = flowCard();
         LinearLayout.LayoutParams fmp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        fmp.setMargins(dp(2), dp(2), dp(3), dp(4));
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        fmp.setMargins(dp(2), dp(2), dp(3), dp(2));
         flowMain.setLayoutParams(fmp);
         flowMain.setPadding(dp(10), dp(8), dp(10), dp(8));
+        // 5 行内容垂直均分铺满整卡高度，与右侧网格对齐
+        flowMain.setWeightSum(5f);
 
-        tvFlowIf = txt("接口: 全部（点此选）", 12, Color.parseColor("#1565C0"), true);
-        tvFlowIf.setGravity(Gravity.START);
-        tvFlowIf.setPadding(0, 0, 0, dp(6));
+        android.widget.LinearLayout.LayoutParams flowLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        tvFlowIf = txt("接口: 全部（点此选）", 13, Color.parseColor("#1565C0"), true);
+        tvFlowIf.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         tvFlowIf.setOnClickListener(v -> showIfacePicker());
-        flowMain.addView(tvFlowIf);
+        flowMain.addView(tvFlowIf, flowLp);
 
         // 上排：实时网速（单位 KB/s）
-        tvFlowSpeedUp = txt("↑上传 -- KB/s", 14, Color.parseColor("#8E24AA"), true);
-        tvFlowSpeedUp.setGravity(Gravity.START);
-        tvFlowSpeedUp.setPadding(0, dp(2), 0, 0);
-        tvFlowSpeedDown = txt("↓下载 -- KB/s", 14, Color.parseColor("#1B8A3A"), true);
-        tvFlowSpeedDown.setGravity(Gravity.START);
-        tvFlowSpeedDown.setPadding(0, dp(2), 0, dp(6));
-        flowMain.addView(tvFlowSpeedUp);
-        flowMain.addView(tvFlowSpeedDown);
+        tvFlowSpeedUp = txt("↑上传 -- KB/s", 15, Color.parseColor("#8E24AA"), true);
+        tvFlowSpeedUp.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        flowMain.addView(tvFlowSpeedUp,
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        tvFlowSpeedDown = txt("↓下载 -- KB/s", 15, Color.parseColor("#1B8A3A"), true);
+        tvFlowSpeedDown.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        flowMain.addView(tvFlowSpeedDown,
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // 下排：累计用量（单位 MB）
-        tvFlowTotalUp = txt("↑已用 -- MB", 12, Color.parseColor("#5A6780"), false);
-        tvFlowTotalUp.setGravity(Gravity.START);
-        tvFlowTotalUp.setPadding(0, dp(2), 0, 0);
-        tvFlowTotalDown = txt("↓已用 -- MB", 12, Color.parseColor("#5A6780"), false);
-        tvFlowTotalDown.setGravity(Gravity.START);
-        tvFlowTotalDown.setPadding(0, dp(2), 0, 0);
-        flowMain.addView(tvFlowTotalUp);
-        flowMain.addView(tvFlowTotalDown);
+        tvFlowTotalUp = txt("↑已用 -- MB", 13, Color.parseColor("#5A6780"), false);
+        tvFlowTotalUp.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        flowMain.addView(tvFlowTotalUp,
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        tvFlowTotalDown = txt("↓已用 -- MB", 13, Color.parseColor("#5A6780"), false);
+        tvFlowTotalDown.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        flowMain.addView(tvFlowTotalDown,
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         topRow.addView(flowMain);
 
-        // 右：缩小版六卡（占 2 份宽度）
+        // 右：缩小版六卡（占 2 份宽度，垂直两行等权铺满，与左侧等高）
         grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setWeightSum(2f);
         grid.setLayoutParams(new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 2f));
+                LinearLayout.LayoutParams.MATCH_PARENT, 2f));
         topRow.addView(grid);
 
         content.addView(topRow);
@@ -247,7 +263,7 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTextColor(Color.parseColor("#1A2540"));
         b.setBackground(glassDrawable("#D8E4F4"));
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setPadding(dp(10), dp(6), dp(10), dp(6));
         return b;
     }
 
@@ -272,18 +288,19 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(glassDrawable("#FFFFFF"));
-        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+        card.setPadding(dp(6), dp(6), dp(6), dp(6));
+        card.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         p.setMargins(dp(3), dp(3), dp(3), dp(3));
         card.setLayoutParams(p);
 
-        card.addView(txt(temp, 17, Color.parseColor("#D32F2F"), true));
+        card.addView(txt(temp, 16, Color.parseColor("#D32F2F"), true));
         TextView label = txt("CPU温度", 11, Color.parseColor("#5A6780"), false);
-        label.setPadding(0, dp(3), 0, 0);
+        label.setPadding(0, dp(1), 0, 0);
         card.addView(label);
-        TextView f = txt("频率 " + freq, 10, Color.parseColor("#5A6780"), false);
-        f.setPadding(0, dp(2), 0, 0);
+        TextView f = txt("频率 " + freq, 9, Color.parseColor("#5A6780"), false);
+        f.setPadding(0, dp(1), 0, 0);
         card.addView(f);
         return card;
     }
@@ -293,18 +310,19 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(glassDrawable("#FFFFFF"));
-        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+        card.setPadding(dp(6), dp(6), dp(6), dp(6));
+        card.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         p.setMargins(dp(3), dp(3), dp(3), dp(3));
         card.setLayoutParams(p);
 
-        card.addView(txt(pct, 17, Color.parseColor("#C77000"), true));
+        card.addView(txt(pct, 16, Color.parseColor("#C77000"), true));
         TextView label = txt("内存占用", 11, Color.parseColor("#5A6780"), false);
-        label.setPadding(0, dp(3), 0, 0);
+        label.setPadding(0, dp(1), 0, 0);
         card.addView(label);
         TextView detail = txt("剩 " + free + " · 可用 " + avail, 9, Color.parseColor("#5A6780"), false);
-        detail.setPadding(0, dp(2), 0, 0);
+        detail.setPadding(0, dp(1), 0, 0);
         card.addView(detail);
         return card;
     }
@@ -312,8 +330,9 @@ public class MainActivity extends Activity {
     private LinearLayout cardRow() {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
+        // 每行等权铺满 grid 高度，两行对齐
         r.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         return r;
     }
 
@@ -391,15 +410,16 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(glassDrawable("#FFFFFF")); // 浅色毛玻璃卡片
-        card.setPadding(dp(8), dp(10), dp(8), dp(10));
+        card.setPadding(dp(8), dp(6), dp(8), dp(6));
+        card.setGravity(Gravity.CENTER); // 内容垂直+水平居中，与同行卡片对齐
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         p.setMargins(dp(3), dp(3), dp(3), dp(3));
         card.setLayoutParams(p);
 
-        TextView v = txt(value, 18, Color.parseColor(accent), true);
+        TextView v = txt(value, 17, Color.parseColor(accent), true);
         TextView l = txt(label, 11, Color.parseColor("#5A6780"), false);
-        l.setPadding(0, dp(3), 0, 0);
+        l.setPadding(0, dp(2), 0, 0);
         card.addView(v);
         card.addView(l);
         return card;
@@ -635,16 +655,16 @@ public class MainActivity extends Activity {
                 setCards(fLoad, fMemPct, fMemFree, fMemAvail, fUp, fDev, fTemp, fFreq, fDisk);
                 renderFlow();
                 tvSpeed.setText("全部接口实时  ↓ " + fRx + "    ↑ " + fTx);
-                tvSysInfo.setText("WAN " + fWan + "   ·   累计 ↓"
-                        + OpenWrtApi.fmtBytes(fRxTotal) + " ↑" + OpenWrtApi.fmtBytes(fTxTotal));
+                tvSysInfo.setText("路由 " + api.getBaseUrl() + "   ·   WAN " + fWan
+                        + "   ·   累计 ↓" + OpenWrtApi.fmtBytes(fRxTotal) + " ↑" + OpenWrtApi.fmtBytes(fTxTotal));
                 renderSignal(signalFinal);
                 renderModem(modemFinal);
                 renderInterfaces(netFinal);
                 renderWifi(wifiFinal);
                 renderDevices(devicesFinal);
-                // 有部分接口失败时，主状态仍显示"实时连接"（数据已正常渲染），失败项放小字提示
+                // 有部分接口失败时，主状态仍显示"已连接"（数据已正常渲染），失败项放小字提示
                 boolean partialFail = status.length() > 0;
-                tvStatus.setText(partialFail ? "● 已连接（部分项不可用）" : "● 实时连接 " + api.getBaseUrl());
+                tvStatus.setText(partialFail ? "● 部分项不可用" : "● 已连接");
                 tvStatus.setTextColor(Color.parseColor(partialFail ? "#EF6C00" : "#1B8A3A"));
                 String tail = partialFail ? "  ·  部分功能不可用【点此诊断】" : "";
                 tvUpdated.setText("实时刷新 1秒  ·  更新于 " + new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date())
