@@ -381,8 +381,10 @@ public class MainActivity extends Activity {
     private void renderFlow() {
         long downSpeed = 0, upSpeed = 0, downTotal = 0, upTotal = 0;
         if (selectedIface.isEmpty()) {
-            for (long[] v : ifaceSpeed.values()) { downSpeed += v[0]; upSpeed += v[1]; }
-            for (long[] v : ifaceTotal.values()) { downTotal += v[0]; upTotal += v[1]; }
+            // 不能累加所有接口：同一份外网流量会流经 pppoe-wan→eth0→br-lan 等多个接口，
+            // 累加会重复计算导致速率翻倍。取各接口的最大值即真实外网吞吐（WAN 口量最大）
+            for (long[] v : ifaceSpeed.values()) { downSpeed = Math.max(downSpeed, v[0]); upSpeed = Math.max(upSpeed, v[1]); }
+            for (long[] v : ifaceTotal.values()) { downTotal = Math.max(downTotal, v[0]); upTotal = Math.max(upTotal, v[1]); }
             tvFlowIf.setText("接口: 全部（点此选）");
         } else {
             long[] sp = ifaceSpeed.get(selectedIface);
@@ -440,9 +442,13 @@ public class MainActivity extends Activity {
         return String.format("%.2f MB/s", bytesPerSec / 1048576.0);
     }
 
-    /** 字节 -> MB（1 MB = 1024*1024 B） */
+    /** 字节 -> 智能单位：<1024 MB 显示 MB，达到 1024 自动切换 GB（1024 进制） */
     private static String fmtMB(long bytes) {
-        return String.format("%.1f MB", bytes / 1048576.0);
+        double mb = bytes / 1048576.0;
+        if (mb < 1024) {
+            return String.format("%.1f MB", mb);
+        }
+        return String.format("%.2f GB", bytes / 1073741824.0);
     }
 
     private LinearLayout makeCard(String label, String value, String accent) {
@@ -610,8 +616,9 @@ public class MainActivity extends Activity {
                         irx = st.optLong(rn);
                         itx = st.optLong(tn);
                     }
-                    rx += irx;
-                    tx += itx;
+                    // 取各接口最大值而非累加，避免同一份流量经多个接口被重复计算（速率翻倍）
+                    rx = Math.max(rx, irx);
+                    tx = Math.max(tx, itx);
                     curSnap.put(ifaceName, new long[]{irx, itx});
                     // 累计用量（供置顶双排卡下排显示，单位 MB）
                     ifaceTotal.put(ifaceName, new long[]{irx, itx});
