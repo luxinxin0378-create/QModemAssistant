@@ -395,10 +395,25 @@ public class MainActivity extends Activity {
             upTotal = tt == null ? 0 : tt[1];
             tvFlowIf.setText("接口: " + selectedIface + "（点选）");
         }
-        tvFlowSpeedUp.setText("↑上传 " + fmtKBs(upSpeed));
-        tvFlowSpeedDown.setText("↓下载 " + fmtKBs(downSpeed));
+        setSpeedText(tvFlowSpeedUp, "↑上传 ", fmtKBs(upSpeed), upSpeed);
+        setSpeedText(tvFlowSpeedDown, "↓下载 ", fmtKBs(downSpeed), downSpeed);
         tvFlowTotalUp.setText("↑已用 " + fmtMB(upTotal));
         tvFlowTotalDown.setText("↓已用 " + fmtMB(downTotal));
+    }
+
+    /** 网速文本：主单位为 KB/s 或 MB/s（大字），后附 Mbps 换算（小字灰），方便与测速软件同单位对比 */
+    private void setSpeedText(TextView tv, String label, String main, long bytesPerSec) {
+        long mbps = bytesPerSec * 8L / 1000000L;
+        String full = label + main + "  (~" + mbps + "M)";
+        android.text.SpannableString sp = new android.text.SpannableString(full);
+        int s = full.indexOf("(~");
+        if (s >= 0) {
+            sp.setSpan(new android.text.style.AbsoluteSizeSpan(10, true), s, full.length(),
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sp.setSpan(new android.text.style.ForegroundColorSpan(Color.parseColor("#7A8AA0")), s, full.length(),
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        tv.setText(sp);
     }
 
     /** 字节/秒 -> KB/s（1 KB = 1024 B） */
